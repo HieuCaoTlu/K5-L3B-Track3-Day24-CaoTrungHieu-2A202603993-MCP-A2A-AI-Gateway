@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>AG-UI · điều tra khiếu nại</title>
+<style>
+  body { font: 13px/1.45 system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 16px; color: #1a2233; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  section { border: 1px solid #d5d9e2; border-radius: 8px; padding: 12px; }
+  li { margin-bottom: 2px; word-break: break-all; }
+  input, button { font: inherit; padding: 5px 9px; }
+  pre { background: #f1f3f8; padding: 8px; white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; }
+  .user { font-weight: 600; }
+  .tool { color: #2e548a; }
+  #chat input { width: 70%; }
+</style>
+</head>
+<body>
+<section>
+  <h2>Timeline điều tra</h2>
+  <form id="run"><input id="case" value="L3A_MOCK_021"> <button>Điều tra</button> <b id="status"></b></form>
+  <ol id="timeline"></ol>
+  <pre id="output"></pre>
+</section>
+<section>
+  <h2>Chat</h2>
+  <div id="messages"></div>
+  <form id="chat"><input id="question" placeholder="hoàn bao nhiêu? ai chịu trách nhiệm? bằng chứng nào?"> <button>Gửi</button></form>
+</section>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const threadId = crypto.randomUUID();
+let state = {};
+const messages = new Map();
+const calls = new Map();
+
+function add(parent, tag, text, cls) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (cls) node.className = cls;
+  parent.append(node);
+  return node;
+}
+
+function patch(operations) {  // the subset of JSON Patch the server sends: add / replace
+  for (const { op, path, value } of operations) {
+    const keys = path.slice(1).split("/");
+    const last = keys.pop();
+    const target = keys.reduce((node, key) => node[key], state);
+    if (op === "add" && last === "-") target.push(value);
+    else target[last] = value;
+    if (path === "/timeline/-") {
+      add($("timeline"), "li", [value.actor, value.event_type, value.target || value.tool_name || "",
+        value.decision_code || ""].join(" · "));
+    }
+  }
+}
+
+function handle(event) {
+  switch (event.type) {
+    case "STATE_SNAPSHOT": state = event.snapshot; $("timeline").replaceChildren(); $("output").textContent = ""; $("messages").replaceChildren(); break;
+    case "STATE_DELTA": patch(event.delta); break;
+    case "TOOL_CALL_START": calls.set(event.toolCallId, add($("timeline"), "li", "MCP " + event.toolCallName, "tool")); break;
+    case "TOOL_CALL_RESULT": {
+      const result = JSON.parse(event.content);
+      calls.get(event.toolCallId).textContent += " → " + (result.error || result.evidence_ref) +
+        (result.retries ? " (retry " + result.retries + ")" : "");
+      break;
+    }
+    case "TEXT_MESSAGE_START": messages.set(event.messageId, add($("messages"), "p", "Agent: ")); break;
+    case "TEXT_MESSAGE_CONTENT": messages.get(event.messageId).textContent += event.delta; break;
+    case "RUN_ERROR": $("status").textContent = "Lỗi: " + event.message; break;
+  }
+  $("status").textContent = event.type === "RUN_ERROR" ? $("status").textContent : state.status || "";
+  if (state.output) $("output").textContent = JSON.stringify(state.output, null, 2);
+}
+
+async function run(content, forwardedProps) {
+  // One run at a time: two streams would interleave in the same timeline and state.
+  const buttons = document.querySelectorAll("button");
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    await stream(content, forwardedProps);
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+
+async function stream(content, forwardedProps) {
+  const response = await fetch("/agent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ threadId, runId: crypto.randomUUID(), state: {}, tools: [], context: [],
+      forwardedProps, messages: [{ id: crypto.randomUUID(), role: "user", content }] }),
+  });
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop();
+    frames.filter((f) => f.startsWith("data: ")).forEach((f) => handle(JSON.parse(f.slice(6))));
+  }
+}
+
+$("run").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const caseId = $("case").value.trim();
+  run("Điều tra " + caseId, { case_id: caseId });
+});
+
+$("chat").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const question = $("question").value.trim();
+  if (!question) return;
+  add($("messages"), "p", "Bạn: " + question, "user");
+  $("question").value = "";
+  run(question, {});
+});
+</script>
+</body>
+</html>

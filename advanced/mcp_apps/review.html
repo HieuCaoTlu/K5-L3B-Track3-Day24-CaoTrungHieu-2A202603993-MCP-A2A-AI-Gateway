@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Case review</title>
+<style>
+  body { font: 13px/1.45 system-ui, sans-serif; margin: 12px; color: #1a2233; background: #fff; }
+  h1 { font-size: 16px; margin: 0 0 8px; }
+  h2 { font-size: 13px; margin: 14px 0 4px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #d5d9e2; padding: 3px 6px; text-align: left; vertical-align: top; word-break: break-all; }
+  th { background: #f1f3f8; }
+  button, select { font: inherit; padding: 4px 10px; }
+  .muted { color: #667085; }
+</style>
+</head>
+<body>
+<h1 id="title">Đang chờ dữ liệu…</h1>
+<div id="body"></div>
+<h2>Đánh dấu để xem lại</h2>
+<select id="reason">
+  <option>CHECK_RESPONSIBILITY</option>
+  <option>CHECK_REFUND_AMOUNT</option>
+  <option>CHECK_EVIDENCE</option>
+</select>
+<button id="flag" disabled>Đánh dấu</button>
+<span id="status" class="muted"></span>
+<script>
+"use strict";
+let nextId = 1;
+let current = null;
+const pending = new Map();
+const $ = (id) => document.getElementById(id);
+
+const post = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+const request = (method, params) => new Promise((resolve, reject) => {
+  const id = nextId++;
+  pending.set(id, { resolve, reject });
+  post({ id, method, params });
+});
+const notify = (method, params) => post({ method, params });
+
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;  // never innerHTML
+  return node;
+}
+
+function table(title, columns, rows) {
+  $("body").append(el("h2", title));
+  if (!rows.length) return $("body").append(el("div", "(không có)"));
+  const node = el("table");
+  const head = el("tr");
+  columns.forEach((c) => head.append(el("th", c)));
+  node.append(head);
+  rows.forEach((row) => {
+    const tr = el("tr");
+    columns.forEach((c) => {
+      const value = row[c];
+      tr.append(el("td", Array.isArray(value) ? value.join(", ") : String(value ?? "")));
+    });
+    node.append(tr);
+  });
+  $("body").append(node);
+}
+
+function render(data) {
+  current = data;
+  const a = data.assessment;
+  $("title").textContent = data.case_id + " · " + a.primary_issue;
+  $("body").replaceChildren();
+  table("Kết luận", ["primary_issue", "case_status", "confidence", "refund_brl", "actions"],
+    [{ ...a, refund_brl: data.recommended_refund_brl, actions: data.resolution_actions }]);
+  table("Dòng hoàn tiền", ["reason_code", "amount_brl", "entity_id"], data.refund_lines);
+  table("Bên chịu trách nhiệm", ["party_type", "party_id"], data.responsible_parties);
+  table("Xung đột nguồn", ["field", "sources", "selected_source", "resolution_code"], data.data_conflicts);
+  table("Evidence", ["evidence_ref", "consumed_by"], data.evidence);
+  table("Timeline", ["at", "actor", "event_type", "target", "decision_code"], data.timeline);
+  table("Đã đánh dấu", ["reason_code", "at"], data.flags);
+  $("flag").disabled = false;
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;
+  const message = event.data;
+  if (!message || message.jsonrpc !== "2.0") return;
+  if (message.method) {
+    if (message.method === "ui/notifications/tool-result") {
+      const result = message.params;
+      if (result.isError) $("title").textContent = "Lỗi: " + result.content[0].text;
+      else if (result.structuredContent) render(result.structuredContent);
+    }
+    if (message.id !== undefined) post({ id: message.id, result: {} });  // ping, teardown
+    return;
+  }
+  const waiter = pending.get(message.id);
+  if (!waiter) return;
+  pending.delete(message.id);
+  message.error ? waiter.reject(new Error(message.error.message)) : waiter.resolve(message.result);
+});
+
+$("flag").addEventListener("click", async () => {
+  const reason = $("reason").value;
+  try {
+    const result = await request("tools/call", {
+      name: "flag_case", arguments: { case_id: current.case_id, reason_code: reason },
+    });
+    if (result.isError) throw new Error(result.content[0].text);
+    const row = result.structuredContent;
+    $("status").textContent = row && row.created === false
+      ? "Đã đánh dấu từ trước: " + reason : "Đã đánh dấu: " + reason;
+    if (row && row.created) { current.flags.push(row); render(current); }
+  } catch (error) {
+    $("status").textContent = "Lỗi: " + error.message;
+  }
+});
+
+new ResizeObserver(() => notify("ui/notifications/size-changed", {
+  width: document.documentElement.scrollWidth,
+  height: document.documentElement.scrollHeight,
+})).observe(document.body);
+
+request("ui/initialize", {
+  protocolVersion: "2026-01-26",
+  appInfo: { name: "case-review", version: "1.0.0" },
+  appCapabilities: {},
+}).then(() => notify("ui/notifications/initialized", {}));
+</script>
+</body>
+</html>
