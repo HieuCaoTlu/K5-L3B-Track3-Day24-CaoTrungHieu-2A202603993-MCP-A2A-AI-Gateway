@@ -124,7 +124,30 @@ Bài là **mô phỏng**.
 ## 5. Ghi nhận hỗ trợ
 
 - AI: Claude Code (Anthropic) đã đọc tài liệu, cài môi trường, viết `workflow.py`, chạy các lệnh và thí
-  nghiệm, và soạn `ARCHITECTURE.md` cùng báo cáo này, kể cả các dự đoán ở mục 0.
+  nghiệm, và soạn `ARCHITECTURE.md` cùng báo cáo này, kể cả các dự đoán ở mục 0; viết code, test và
+  chạy demo, chụp ảnh cho phần bonus ở mục 6.
 - Tài liệu: `README.md`, `docs/GUIDE.md`, `docs/resilience.md`, `docs/mock-server.md`, `RUBRIC.md`,
   `RULES.md` của repo.
 - Người đã trao đổi: không.
+
+## 6. Bonus
+
+Code ở `advanced/`, cách chạy trong `advanced/README.md`. `pytest advanced -q`: 7 test qua (client MCP
+in-process cho MCP Apps; mock gateway qua HTTP cho AG-UI).
+
+### 6.1 MCP Apps (`advanced/mcp_apps/`)
+
+Demo trong `examples/basic-host` của ext-apps: duyệt 3 case (`L3A_MOCK_021`, `L3A_MOCK_007`,
+`L3A_MOCK_005`) và đánh dấu 1 case (`L3A_MOCK_021`, `CHECK_RESPONSIBILITY`).
+
+![MCP Apps: duyệt L3A_MOCK_021](images/mcp-apps-L3A_MOCK_021.png)
+![MCP Apps: L3A_MOCK_007](images/mcp-apps-L3A_MOCK_007.png)
+![MCP Apps: L3A_MOCK_005](images/mcp-apps-L3A_MOCK_005.png)
+
+### 6.2 AG-UI (`advanced/agui/`)
+
+Demo với mock server `--fault-rate 0.05`, case `L3A_MOCK_021`: chạy lại nhiều lần cho tới khi có một
+lần có lời gọi bị retry; ảnh là lần đó, timeline ghi `(retry N)` và lần điều tra vẫn hoàn tất. Chat trả
+lời 3 câu hỏi tiếp chỉ từ output vừa có, không dùng LLM.
+
+![AG-UI: timeline và chat](images/agui-timeline-chat.png)
